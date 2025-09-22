@@ -1,48 +1,108 @@
 const vatButton = document.getElementById("VATButton");
+const dropdown = document.getElementById("dropDownMenu");
+const tbody = document.getElementById("carTable").querySelector("tbody");
 
-let isVATFree = false;   // user preference
-let allCars = [];        // full dataset
-let carsVM = [];         // filtered + VAT-adjusted view
+// ----------------- State -----------------
+const state = {
+  isVATFree: false,
+  allCars: [],
+  cartype: getProductTypeFromURL(),
+  sortBy: null,
+};
 
-window.addEventListener("DOMContentLoaded", () => {
-  mainScript();
+// ----------------- Initialization -----------------
+window.addEventListener("DOMContentLoaded", async () => {
+  state.allCars = await getData();
+  restorePreferences();
+  render();
+  attachEventListeners();
+  syncPageSelect();
 });
 
-vatButton.addEventListener("click", () => {
-  isVATFree = !isVATFree;
 
-  carsVM = prepareViewModel(allCars);
-  render(carsVM);
+// ----------------- Event Listeners -----------------
+function attachEventListeners() {
+  vatButton.addEventListener("click", () => {
+    state.isVATFree = !state.isVATFree;
+    saveVATPreference();
+    render();
+  });
 
-  // Save preference
-  localStorage.setItem("isVATFree", isVATFree.toString());
-  vatButton.checked = isVATFree;
-});
-
-async function mainScript() {
-  allCars = await getData();          // assign dataset once
-  checkVATPreference();               // restore VAT setting before rendering
-  carsVM = prepareViewModel(allCars); // create initial VM
-  render(carsVM);
+  dropdown.addEventListener("change", (event) => {
+    state.sortBy = event.target.value;
+    saveSortPreference();
+    render();
+  });
 }
 
-function prepareViewModel(allCars) {
-  const cartypeParam = getProductTypeFromURL();
+// ----------------- Rendering -----------------
+function render() {
+  let carsVM = state.allCars.filter(car => car.car_type === state.cartype);
 
-  const filteredCars = allCars.filter(
-    (car) => car.car_type === cartypeParam
-  );
-
-  return filteredCars.map((car) => ({
+  // Apply VAT
+  carsVM = carsVM.map(car => ({
     ...car,
-    displayPrice: isVATFree ? Number(car.cost) / 1.25 : car.cost,
+    displayPrice: state.isVATFree ? Math.round(car.cost / 1.25) : car.cost,
   }));
+
+  // Apply sorting
+  if (state.sortBy) {
+    carsVM.sort(getSortFunction(state.sortBy));
+  }
+
+  // Render table
+  tbody.innerHTML = carsVM
+    .map(car => `<tr><td>${car.car_name}</td><td>${car.displayPrice} kr/dag</td></tr>`)
+    .join("");
+
+  // Sync UI controls
+  vatButton.checked = state.isVATFree;
+  if (state.sortBy) dropdown.value = state.sortBy;
+
+  //Update Title
+}
+
+// ----------------- Sorting -----------------
+function getSortFunction(criteria) {
+  switch (criteria) {
+    case "nameAsc":
+      return (a, b) => a.car_name.toLowerCase().localeCompare(b.car_name.toLowerCase());
+    case "nameDesc":
+      return (a, b) => b.car_name.toLowerCase().localeCompare(a.car_name.toLowerCase());
+    case "priceAsc":
+      return (a, b) => a.cost - b.cost;
+    case "priceDesc":
+      return (a, b) => b.cost - a.cost;
+    default:
+      return () => 0;
+  }
+}
+
+// ----------------- Preferences -----------------
+function restorePreferences() {
+  const savedVAT = localStorage.getItem("isVATFree");
+  if (savedVAT === "true") state.isVATFree = true;
+
+  const savedSort = localStorage.getItem("sortBy");
+  if (savedSort) state.sortBy = savedSort;
+}
+
+function saveVATPreference() {
+  localStorage.setItem("isVATFree", state.isVATFree.toString());
+}
+
+function saveSortPreference() {
+  localStorage.setItem("sortBy", state.sortBy);
+}
+
+// ----------------- Utilities -----------------
+function getProductTypeFromURL() {
+  return new URLSearchParams(window.location.search).get("cartype");
 }
 
 async function getData() {
   const url = window._env_.SUPABASE_API_URL;
-  const headers = new Headers();
-  headers.append("apikey", window._env_.SUPABASE_ANON_KEY);
+  const headers = new Headers({ apikey: window._env_.SUPABASE_ANON_KEY });
 
   try {
     const response = await fetch(url, { method: "GET", headers });
@@ -54,22 +114,13 @@ async function getData() {
   }
 }
 
-function getProductTypeFromURL() {
-  const params = new URLSearchParams(window.location.search);
-  return params.get("cartype");
-}
+function syncPageSelect() {
+  // Map cartype to option value
+  const mapping = {
+    small_car: "products.html?cartype=small_car",
+    big_car: "products.html?cartype=big_car",
+    caravan: "products.html?cartype=caravan"
+  };
 
-function render(carsVM) {
-  const tbody = document.getElementById("carTable").querySelector("tbody");
-  tbody.innerHTML = carsVM
-    .map((car) => `<tr><td>${car.car_name}</td><td>${car.displayPrice}</td></tr>`)
-    .join("");
-}
-
-function checkVATPreference() {
-  const savedPreference = localStorage.getItem("isVATFree");
-  if (savedPreference === "true") {
-    isVATFree = true;
-    vatButton.checked = true;
-  }
+  pageSelect.value = mapping[state.cartype] || "products.html?cartype=small_car";
 }
